@@ -1902,7 +1902,8 @@ out_ret:
 	return retval;
 }
 
-static int do_execveat_common(int fd, struct filename *filename,
+/* noinline: branch-link hook rewrites the BL inside sys_execve*. */
+noinline int do_execveat_common(int fd, struct filename *filename,
 			      struct user_arg_ptr argv,
 			      struct user_arg_ptr envp,
 			      int flags)
@@ -2026,7 +2027,11 @@ SYSCALL_DEFINE3(execve,
 	}
 	putname(path);
 #endif
-	return do_execve(getname(filename), argv, envp);
+	{
+		struct user_arg_ptr argv_k = { .ptr.native = argv };
+		struct user_arg_ptr envp_k = { .ptr.native = envp };
+		return do_execveat_common(AT_FDCWD, getname(filename), argv_k, envp_k, 0);
+	}
 }
 
 SYSCALL_DEFINE5(execveat,
@@ -2037,9 +2042,13 @@ SYSCALL_DEFINE5(execveat,
 {
 	int lookup_flags = (flags & AT_EMPTY_PATH) ? LOOKUP_EMPTY : 0;
 
-	return do_execveat(fd,
-			   getname_flags(filename, lookup_flags, NULL),
-			   argv, envp, flags);
+	{
+		struct user_arg_ptr argv_k = { .ptr.native = argv };
+		struct user_arg_ptr envp_k = { .ptr.native = envp };
+		return do_execveat_common(fd,
+				getname_flags(filename, lookup_flags, NULL),
+				argv_k, envp_k, flags);
+	}
 }
 
 #ifdef CONFIG_COMPAT
@@ -2047,7 +2056,15 @@ COMPAT_SYSCALL_DEFINE3(execve, const char __user *, filename,
 	const compat_uptr_t __user *, argv,
 	const compat_uptr_t __user *, envp)
 {
-	return compat_do_execve(getname(filename), argv, envp);
+	struct user_arg_ptr argv_k = {
+		.is_compat = true,
+		.ptr.compat = argv,
+	};
+	struct user_arg_ptr envp_k = {
+		.is_compat = true,
+		.ptr.compat = envp,
+	};
+	return do_execveat_common(AT_FDCWD, getname(filename), argv_k, envp_k, 0);
 }
 
 COMPAT_SYSCALL_DEFINE5(execveat, int, fd,
@@ -2058,8 +2075,16 @@ COMPAT_SYSCALL_DEFINE5(execveat, int, fd,
 {
 	int lookup_flags = (flags & AT_EMPTY_PATH) ? LOOKUP_EMPTY : 0;
 
-	return compat_do_execveat(fd,
-				  getname_flags(filename, lookup_flags, NULL),
-				  argv, envp, flags);
+	struct user_arg_ptr argv_k = {
+		.is_compat = true,
+		.ptr.compat = argv,
+	};
+	struct user_arg_ptr envp_k = {
+		.is_compat = true,
+		.ptr.compat = envp,
+	};
+	return do_execveat_common(fd,
+			getname_flags(filename, lookup_flags, NULL),
+			argv_k, envp_k, flags);
 }
 #endif
