@@ -163,8 +163,7 @@ EXPORT_SYMBOL(vfs_statx_fd);
  *
  * 0 will be returned on success, and a -ve error code if unsuccessful.
  */
-/* noinline: sys_newfstatat calls this via static inline vfs_fstatat(). */
-noinline int vfs_statx(int dfd, const char __user *filename, int flags,
+int vfs_statx(int dfd, const char __user *filename, int flags,
 	      struct kstat *stat, u32 request_mask)
 {
 	struct path path;
