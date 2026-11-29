@@ -179,10 +179,12 @@ static void zram_set_priority(struct zram *zram, u32 index, u32 prio)
 	unsigned long flags;
 
 	prio &= ZRAM_COMP_PRIORITY_MASK;
-	flags = zram->table[index].flags & ~(ZRAM_COMP_PRIORITY_MASK <<
-					     ZRAM_COMP_PRIORITY_BIT1);
+	/* Bits 36 and 37. Shift as unsigned long; a 32-bit shift drops them. */
+	flags = zram->table[index].flags &
+		~((unsigned long)ZRAM_COMP_PRIORITY_MASK <<
+		  ZRAM_COMP_PRIORITY_BIT1);
 	zram->table[index].flags = flags |
-		(prio << ZRAM_COMP_PRIORITY_BIT1);
+		((unsigned long)prio << ZRAM_COMP_PRIORITY_BIT1);
 }
 
 static u32 zram_get_priority(struct zram *zram, u32 index)
