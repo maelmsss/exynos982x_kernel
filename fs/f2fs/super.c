@@ -1832,6 +1832,7 @@ static void default_options(struct f2fs_sb_info *sbi, bool remount)
 	F2FS_OPTION(sbi).bggc_mode = BGGC_MODE_ON;
 	set_opt(sbi, ATGC);
 	set_opt(sbi, GC_MERGE);
+	set_opt(sbi, AGE_EXTENT_CACHE);
 
 	set_opt(sbi, INLINE_XATTR);
 	set_opt(sbi, INLINE_DATA);
