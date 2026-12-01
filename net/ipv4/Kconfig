@@ -686,6 +686,13 @@ config TCP_CONG_BBR
 	bufferbloat, policers, or AQM schemes that do not provide a delay
 	signal. It requires the fq ("Fair Queue") pacing packet scheduler.
 
+config TCP_CONG_BBR3
+	tristate "BBR3 TCP"
+	default n
+	---help---
+	  BBRv3 congestion control. Requires pacing, same as BBR.
+	  wlan and p2p use it. rmnet stays CUBIC.
+
 choice
 	prompt "Default TCP congestion control"
 	default DEFAULT_CUBIC

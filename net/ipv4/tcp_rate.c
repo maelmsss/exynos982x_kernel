@@ -59,10 +59,26 @@ void tcp_rate_skb_sent(struct sock *sk, struct sk_buff *skb)
 		tp->delivered_mstamp = skb->skb_mstamp;
 	}
 
-	TCP_SKB_CB(skb)->tx.first_tx_mstamp	= tp->first_tx_mstamp;
-	TCP_SKB_CB(skb)->tx.delivered_mstamp	= tp->delivered_mstamp;
-	TCP_SKB_CB(skb)->tx.delivered		= tp->delivered;
-	TCP_SKB_CB(skb)->tx.is_app_limited	= tp->app_limited ? 1 : 0;
+	{
+		struct tcp_skb_cb *scb = TCP_SKB_CB(skb);
+		u32 pkts = tcp_packets_in_flight(tp);
+
+		/* First transmit has not been added to packets_out yet. */
+		if (after(scb->end_seq, tp->snd_nxt))
+			pkts += tcp_skb_pcount(skb);
+		if (pkts > 0xffff)
+			pkts = 0xffff;
+
+		scb->tx.snd_delta_us = tcp_stamp_us_delta(skb->skb_mstamp,
+						      tp->first_tx_mstamp);
+		scb->tx.delivered_mstamp = (u32)tp->delivered_mstamp;
+		scb->tx.delivered = tp->delivered;
+		scb->tx.lost = tp->lost;
+		scb->tx.pkt_in_flight = pkts;
+		scb->tx.delivered_ce = (u16)tp->delivered_ce;
+		scb->tx.is_app_limited = tp->app_limited ? 1 : 0;
+		scb->tx.tx_recorded = 1;
+	}
 }
 
 /* When an skb is sacked or acked, we fill in the rate sample with the (prior)
@@ -78,20 +94,26 @@ void tcp_rate_skb_delivered(struct sock *sk, struct sk_buff *skb,
 	struct tcp_sock *tp = tcp_sk(sk);
 	struct tcp_skb_cb *scb = TCP_SKB_CB(skb);
 
-	if (!scb->tx.delivered_mstamp)
+	if (!scb->tx.tx_recorded)
 		return;
 
 	if (!rs->prior_delivered ||
 	    after(scb->tx.delivered, rs->prior_delivered)) {
+		u64 now = tp->tcp_mstamp;
+		u64 prior = (now & ~0xffffffffULL) | scb->tx.delivered_mstamp;
+
+		/* delivered_mstamp is the low 32 bits. Pull it back under now. */
+		if (prior > now)
+			prior -= 1ULL << 32;
+
 		rs->prior_delivered  = scb->tx.delivered;
-		rs->prior_mstamp     = scb->tx.delivered_mstamp;
+		rs->prior_mstamp     = prior;
 		rs->is_app_limited   = scb->tx.is_app_limited;
 		rs->is_retrans	     = scb->sacked & TCPCB_RETRANS;
-
-		/* Find the duration of the "send phase" of this window: */
-		rs->interval_us      = tcp_stamp_us_delta(
-						skb->skb_mstamp,
-						scb->tx.first_tx_mstamp);
+		rs->interval_us      = scb->tx.snd_delta_us;
+		rs->tx_in_flight     = scb->tx.pkt_in_flight;
+		rs->prior_lost       = scb->tx.lost;
+		rs->prior_delivered_ce = scb->tx.delivered_ce;
 
 		/* Record send time of most recently ACKed packet: */
 		tp->first_tx_mstamp  = skb->skb_mstamp;
@@ -100,8 +122,10 @@ void tcp_rate_skb_delivered(struct sock *sk, struct sk_buff *skb,
 	 * used again when it's cumulatively acked. For acked packets
 	 * we don't need to reset since it'll be freed soon.
 	 */
-	if (scb->sacked & TCPCB_SACKED_ACKED)
+	if (scb->sacked & TCPCB_SACKED_ACKED) {
 		scb->tx.delivered_mstamp = 0;
+		scb->tx.tx_recorded = 0;
+	}
 }
 
 /* Update the connection delivery information and generate a rate sample. */
@@ -124,6 +148,18 @@ void tcp_rate_gen(struct sock *sk, u32 delivered, u32 lost,
 
 	rs->acked_sacked = delivered;	/* freshly ACKed or SACKed */
 	rs->losses = lost;		/* freshly marked lost */
+	/* Lost and CE are measured from the skb that defines this sample,
+	 * not from this ACK alone. tx_in_flight was stored at that send.
+	 */
+	if (rs->prior_mstamp && !is_sack_reneg) {
+		rs->lost = (s32)(tp->lost - rs->prior_lost);
+		rs->delivered_ce = (s32)(u16)((u16)tp->delivered_ce -
+					  (u16)rs->prior_delivered_ce);
+	} else {
+		rs->lost = 0;
+		rs->delivered_ce = 0;
+		rs->tx_in_flight = 0;
+	}
 	/* Return an invalid sample if no timing information is available or
 	 * in recovery from loss with SACK reneging. Rate samples taken during
 	 * a SACK reneging event may overestimate bw by including packets that

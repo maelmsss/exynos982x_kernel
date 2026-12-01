@@ -840,16 +840,24 @@ struct tcp_skb_cb {
 	__u32		ack_seq;	/* Sequence number ACK'd	*/
 	union {
 		struct {
-			/* There is space for up to 24 bytes */
+			/* There is space for up to 24 bytes.
+			 * in_flight stays bytes: pkts_acked uses it.
+			 * pkt_in_flight is the packet count BBRv3 loss math needs.
+			 * delivered_mstamp is the low 32 bits of the usec stamp.
+			 */
 			__u32 in_flight:30,/* Bytes in flight at transmit */
 			      is_app_limited:1, /* cwnd not fully used? */
-			      unused:1;
+			      tx_recorded:1; /* rate fields below are valid */
 			/* pkts S/ACKed so far upon tx of skb, incl retrans: */
 			__u32 delivered;
-			/* start of send pipeline phase */
-			u64 first_tx_mstamp;
-			/* when we reached the "delivered" count */
-			u64 delivered_mstamp;
+			/* send-phase length in usec */
+			u32 snd_delta_us;
+			/* tp->lost when this skb was sent */
+			u32 lost;
+			/* low 32 bits of tp->delivered_mstamp at transmit */
+			u32 delivered_mstamp;
+			u16 pkt_in_flight; /* packets in flight at transmit */
+			u16 delivered_ce;  /* low 16 bits of tp->delivered_ce */
 		} tx;   /* only used for outgoing skbs */
 		union {
 			struct inet_skb_parm	h4;
@@ -973,6 +981,7 @@ enum tcp_ca_event {
 	CA_EVENT_LOSS,		/* loss timeout */
 	CA_EVENT_ECN_NO_CE,	/* ECT set, but not CE marked */
 	CA_EVENT_ECN_IS_CE,	/* received CE marked IP packet */
+	CA_EVENT_TLP_RECOVERY,	/* TLP probe repaired a loss */
 };
 
 /* Information about inbound ACK, passed to cong_ops->in_ack_event() */
@@ -1023,6 +1032,14 @@ struct rate_sample {
 	u32  prior_in_flight;	/* in flight before this ACK */
 	bool is_app_limited;	/* is sample from packet with bubble in pipe? */
 	bool is_retrans;	/* is sample from retransmission? */
+	u32  prior_lost;	/* tp->lost when the sampled skb was sent */
+	u32  prior_delivered_ce;/* delivered_ce when the sampled skb was sent */
+	s32  lost;		/* packets lost since that skb was sent */
+	s32  delivered_ce;	/* CE-marked packets since that skb was sent */
+	u32  tx_in_flight;	/* packets in flight when that skb was sent */
+	bool is_ece;		/* this ACK carried ECE */
+	bool is_ack_delayed;	/* ACK was delayed */
+	bool is_acking_tlp_retrans_seq;
 };
 
 struct tcp_congestion_ops {
@@ -1057,6 +1074,8 @@ struct tcp_congestion_ops {
 	 * after all the ca_state processing. (optional)
 	 */
 	void (*cong_control)(struct sock *sk, const struct rate_sample *rs);
+	/* skb was just marked lost (optional, BBRv3) */
+	void (*skb_marked_lost)(struct sock *sk, const struct sk_buff *skb);
 	/* get info for inet_diag (optional) */
 	size_t (*get_info)(struct sock *sk, u32 ext, int *attr,
 			   union tcp_cc_info *info);

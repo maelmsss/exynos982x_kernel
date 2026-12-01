@@ -1377,6 +1377,22 @@ int tcp_fragment(struct sock *sk, struct sk_buff *skb, u32 len,
 
 		if (diff)
 			tcp_adjust_pcount(sk, skb, diff);
+
+		/* Split the packet-count snapshot. Both halves were one TSO
+		 * send; loss math uses pkt_in_flight - pcount.
+		 */
+		if (TCP_SKB_CB(skb)->tx.tx_recorded) {
+			int inflight_prev = (int)TCP_SKB_CB(skb)->tx.pkt_in_flight -
+					    old_factor;
+
+			if (inflight_prev < 0)
+				inflight_prev = 0;
+			TCP_SKB_CB(skb)->tx.pkt_in_flight = min_t(u32,
+				inflight_prev + tcp_skb_pcount(skb), 0xffff);
+			TCP_SKB_CB(buff)->tx.pkt_in_flight = min_t(u32,
+				inflight_prev + tcp_skb_pcount(skb) +
+				tcp_skb_pcount(buff), 0xffff);
+		}
 	}
 
 	/* Link BUFF into the send queue. */
@@ -3375,7 +3391,7 @@ static void tcp_ca_pick_by_dev(struct sock *sk, const struct dst_entry *dst)
 
 	devn = dst->dev->name;
 	if (!strncmp(devn, "wlan", 4))
-		pick = "bbr";
+		pick = "bbr3";
 	else if (!strncmp(devn, "rmnet", 5))
 		pick = "cubic";
 	else
@@ -3424,7 +3440,7 @@ static void tcp_cong_by_dev(struct sock *sk)
 	if (strncmp(name, "wlan", 4) && strncmp(name, "p2p", 3))
 		return;
 
-	tcp_set_congestion_control(sk, "bbr", false, true, true);
+	tcp_set_congestion_control(sk, "bbr3", false, true, true);
 }
 
 /* Do all connect socket setups that can be done AF independent. */
