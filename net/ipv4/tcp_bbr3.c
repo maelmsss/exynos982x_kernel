@@ -569,7 +569,7 @@ static u32 bbr_tso_segs_generic(struct sock *sk, unsigned int mss_now,
 
 	bytes = min_t(u32, bytes, gso_max_size - 1 - MAX_TCP_HEADER);
 	segs = max_t(u32, bytes / mss_now,
-		     sock_net(sk)->ipv4.sysctl_tcp_min_tso_segs);
+		     sysctl_tcp_min_tso_segs);
 	return segs;
 }
 
@@ -2354,8 +2354,16 @@ static size_t bbr_get_info(struct sock *sk, u32 ext, int *attr,
 		bbr_info->bbr_min_rtt		= bbr->min_rtt_us;
 		bbr_info->bbr_pacing_gain	= bbr->pacing_gain;
 		bbr_info->bbr_cwnd_gain		= bbr->cwnd_gain;
-		(void)bw_hi;
-		(void)bw_lo;
+		bbr_info->bbr_bw_hi_lsb		= (u32)bw_hi;
+		bbr_info->bbr_bw_hi_msb		= (u32)(bw_hi >> 32);
+		bbr_info->bbr_bw_lo_lsb		= (u32)bw_lo;
+		bbr_info->bbr_bw_lo_msb		= (u32)(bw_lo >> 32);
+		bbr_info->bbr_mode		= bbr->mode;
+		bbr_info->bbr_phase		= (__u8)bbr_get_phase(bbr);
+		bbr_info->bbr_version		= (__u8)BBR_VERSION;
+		bbr_info->bbr_inflight_lo	= bbr->inflight_lo;
+		bbr_info->bbr_inflight_hi	= bbr->inflight_hi;
+		bbr_info->bbr_extra_acked	= bbr_extra_acked(sk);
 		*attr = INET_DIAG_BBRINFO;
 		return sizeof(*bbr_info);
 	}
