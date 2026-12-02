@@ -32,6 +32,7 @@
 #include <scsi/scsi.h>
 #include <scsi/scsi_cmnd.h>
 
+#include "ufshcd.h"
 #include "ufs-exynos.h"
 
 /* Top MIF operating point, kHz. See devfreq_mif in the 9820/9825 dts. */
