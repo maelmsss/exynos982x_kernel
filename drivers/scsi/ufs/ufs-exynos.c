@@ -633,6 +633,8 @@ static int exynos_ufs_init(struct ufs_hba *hba)
 
 	/* override some parameters from core driver */
 	exynos_ufs_override_hba_params(hba);
+	if (exynos_ufs_perf_init(ufs, hba))
+		dev_warn(ufs->dev, "ufs perf boost unavailable\n");
 
 	return 0;
 }
@@ -696,6 +698,7 @@ static int exynos_ufs_setup_clocks(struct ufs_hba *hba, bool on,
 	} else {
 		if (notify == PRE_CHANGE) {
 			pm_qos_update_request(&ufs->pm_qos_int, 0);
+			exynos_ufs_perf_reset(ufs);
 		} else {
 #ifdef CONFIG_CPU_IDLE
 			exynos_update_ip_idle_status(ufs->idle_ip_index, 1);
@@ -805,6 +808,8 @@ static void exynos_ufs_set_nexus_t_xfer_req(struct ufs_hba *hba,
 		type &= ~(1 << tag);
 
 	hci_writel(ufs, type, HCI_UTRL_NEXUS_TYPE);
+	if (cmd)
+		exynos_ufs_perf_issue(ufs, hba, cmd);
 }
 
 static void exynos_ufs_set_nexus_t_task_mgmt(struct ufs_hba *hba, int tag, u8 tm_func)
@@ -1178,6 +1183,7 @@ static int exynos_ufs_remove(struct platform_device *pdev)
 	device_remove_file(&pdev->dev, &dev_attr_link_caps);
 	ufshcd_pltfrm_exit(pdev);
 
+	exynos_ufs_perf_exit(ufs);
 	pm_qos_remove_request(&ufs->pm_qos_int);
 
 	ufs->misc_flags = EXYNOS_UFS_MISC_TOGGLE_LOG;
