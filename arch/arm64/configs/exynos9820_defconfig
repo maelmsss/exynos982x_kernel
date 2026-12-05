@@ -5518,7 +5518,7 @@ CONFIG_SEC_PM_BIGDATA=y
 #
 # Samsung TN Logging Options
 #
-CONFIG_SEC_DEBUG_TSP_LOG=y
+# CONFIG_SEC_DEBUG_TSP_LOG is not set
 
 #
 # Samsung TN NAD Options
