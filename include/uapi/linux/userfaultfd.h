@@ -31,8 +31,7 @@
 			   UFFD_FEATURE_SIGBUS |		\
 			   UFFD_FEATURE_THREAD_ID |		\
 			   UFFD_FEATURE_MINOR_HUGETLBFS |	\
-			   UFFD_FEATURE_MINOR_SHMEM |		\
-			   UFFD_FEATURE_MOVE)
+			   UFFD_FEATURE_MINOR_SHMEM)
 #define UFFD_API_IOCTLS				\
 	((__u64)1 << _UFFDIO_REGISTER |		\
 	 (__u64)1 << _UFFDIO_UNREGISTER |	\
@@ -41,7 +40,6 @@
 	((__u64)1 << _UFFDIO_WAKE |		\
 	 (__u64)1 << _UFFDIO_COPY |		\
 	 (__u64)1 << _UFFDIO_ZEROPAGE |		\
-	 (__u64)1 << _UFFDIO_MOVE |		\
 	 (__u64)1 << _UFFDIO_CONTINUE)
 #define UFFD_API_RANGE_IOCTLS_BASIC		\
 	((__u64)1 << _UFFDIO_WAKE |		\
@@ -61,7 +59,6 @@
 #define _UFFDIO_WAKE			(0x02)
 #define _UFFDIO_COPY			(0x03)
 #define _UFFDIO_ZEROPAGE		(0x04)
-#define _UFFDIO_MOVE			(0x05)
 #define _UFFDIO_CONTINUE		(0x07)
 #define _UFFDIO_API			(0x3F)
 
@@ -79,8 +76,6 @@
 				      struct uffdio_copy)
 #define UFFDIO_ZEROPAGE		_IOWR(UFFDIO, _UFFDIO_ZEROPAGE,	\
 				      struct uffdio_zeropage)
-#define UFFDIO_MOVE		_IOWR(UFFDIO, _UFFDIO_MOVE,	\
-				      struct uffdio_move)
 #define UFFDIO_CONTINUE		_IOR(UFFDIO, _UFFDIO_CONTINUE,	\
 				     struct uffdio_continue)
 
@@ -198,7 +193,6 @@ struct uffdio_api {
 #define UFFD_FEATURE_THREAD_ID			(1<<8)
 #define UFFD_FEATURE_MINOR_HUGETLBFS		(1<<9)
 #define UFFD_FEATURE_MINOR_SHMEM		(1<<10)
-#define UFFD_FEATURE_MOVE			(1<<16)
 	__u64 features;
 
 	__u64 ioctls;
@@ -268,26 +262,6 @@ struct uffdio_continue {
 	 * the copy_from_user will not read past here.
 	 */
 	__s64 mapped;
-};
-
-struct uffdio_move {
-	__u64 dst;
-	__u64 src;
-	__u64 len;
-	/*
-	 * Bit 63 is not a Linux 6.8 flag. Android sets it to confirm this
-	 * move path is the fixed one. Accepted, otherwise ignored.
-	 */
-#define UFFDIO_MOVE_MODE_DONTWAKE		((__u64)1<<0)
-#define UFFDIO_MOVE_MODE_ALLOW_SRC_HOLES	((__u64)1<<1)
-#define UFFDIO_MOVE_MODE_CONFIRM_FIXED		((__u64)1<<63)
-	__u64 mode;
-
-	/*
-	 * "move" is written by the ioctl and must be at the end: the
-	 * copy_from_user will not read the last 8 bytes.
-	 */
-	__s64 move;
 };
 
 /*
