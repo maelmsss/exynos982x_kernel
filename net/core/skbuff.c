@@ -3564,6 +3564,19 @@ EXPORT_SYMBOL_GPL(skb_pull_rcsum);
  *	a pointer to the first in a list of new skbs for the segments.
  *	In case of error it returns ERR_PTR(err).
  */
+static inline skb_frag_t skb_head_frag_to_page_desc(struct sk_buff *frag_skb)
+{
+	skb_frag_t head_frag;
+	struct page *page;
+
+	page = virt_to_head_page(frag_skb->head);
+	__skb_frag_set_page(&head_frag, page);
+	head_frag.page_offset = frag_skb->data -
+				(unsigned char *)page_address(page);
+	skb_frag_size_set(&head_frag, skb_headlen(frag_skb));
+	return head_frag;
+}
+
 struct sk_buff *skb_segment(struct sk_buff *head_skb,
 			    netdev_features_t features)
 {
@@ -3587,21 +3600,15 @@ struct sk_buff *skb_segment(struct sk_buff *head_skb,
 	int pos;
 	int dummy;
 
-	if ((skb_shinfo(head_skb)->gso_type & SKB_GSO_DODGY) &&
-	    mss != GSO_BY_FRAGS && mss != skb_headlen(head_skb)) {
+	/* A frag_list skb with a kmalloc head cannot be shared as a page.
+	 * skb_segment() used to BUG_ON(skb_headlen(list_skb)) on that layout,
+	 * which is what UDP_SEGMENT software GSO hits. Copy instead.
+	 */
+	if (list_skb && mss != GSO_BY_FRAGS) {
 		struct sk_buff *check_skb;
 
 		for (check_skb = list_skb; check_skb; check_skb = check_skb->next) {
 			if (skb_headlen(check_skb) && !check_skb->head_frag) {
-				/* gso_size is untrusted, and we have a frag_list with
-				 * a linear non head_frag item.
-				 *
-				 * If head_skb's headlen does not fit requested gso_size,
-				 * it means that the frag_list members do NOT terminate
-				 * on exact gso_size boundaries. Hence we cannot perform
-				 * skb_frag_t page sharing. Therefore we must fallback to
-				 * copying the frag_list skbs; we do so by disabling SG.
-				 */
 				features &= ~NETIF_F_SG;
 				break;
 			}
@@ -3777,14 +3784,28 @@ normal:
 
 		while (pos < offset + len) {
 			if (i >= nfrags) {
-				BUG_ON(skb_headlen(list_skb));
+				if (!list_skb) {
+					err = -EINVAL;
+					goto err;
+				}
 
 				i = 0;
 				nfrags = skb_shinfo(list_skb)->nr_frags;
 				frag = skb_shinfo(list_skb)->frags;
 				frag_skb = list_skb;
-
-				BUG_ON(!nfrags);
+				if (!skb_headlen(list_skb)) {
+					if (!nfrags) {
+						err = -EINVAL;
+						goto err;
+					}
+				} else if (list_skb->head_frag) {
+					/* linear head is a page; share it as a frag */
+					i--;
+					frag--;
+				} else {
+					err = -EINVAL;
+					goto err;
+				}
 
 				list_skb = list_skb->next;
 			}
@@ -3803,7 +3824,7 @@ normal:
 			if (skb_zerocopy_clone(nskb, frag_skb, GFP_ATOMIC))
 				goto err;
 
-			*nskb_frag = *frag;
+			*nskb_frag = (i < 0) ? skb_head_frag_to_page_desc(frag_skb) : *frag;
 			__skb_frag_ref(nskb_frag);
 			size = skb_frag_size(nskb_frag);
 

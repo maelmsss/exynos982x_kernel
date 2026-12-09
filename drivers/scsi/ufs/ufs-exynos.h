@@ -16,6 +16,8 @@
 #include <crypto/fmp.h>
 #include "ufs-cal-9820.h"
 
+struct exynos_ufs_perf;
+
 #define UFS_VER_0004	4
 #define UFS_VER_0005	5
 #define UFS_VER_0006	6
@@ -589,6 +591,7 @@ struct exynos_ufs {
 	s32			pm_qos_fsys0_value;
 	bool lane1_poweroff;
 	struct ufs_cal_param	*cal_param;
+	struct exynos_ufs_perf	*perf;
 	bool enable_tw;
 };
 
@@ -667,6 +670,12 @@ extern void exynos_ufs_show_uic_info(struct ufs_hba *hba);
 extern void exynos_ufs_cmd_log_start(struct ufs_hba *hba, struct scsi_cmnd *cmd);
 extern void exynos_ufs_cmd_log_end(struct ufs_hba *hba, int tag);
 void exynos_ufs_fmp_config(struct ufs_hba *hba, bool init);
+
+int exynos_ufs_perf_init(struct exynos_ufs *ufs, struct ufs_hba *hba);
+void exynos_ufs_perf_exit(struct exynos_ufs *ufs);
+void exynos_ufs_perf_issue(struct exynos_ufs *ufs, struct ufs_hba *hba,
+			   struct scsi_cmnd *cmd);
+void exynos_ufs_perf_reset(struct exynos_ufs *ufs);
 
 #ifndef __EXYNOS_UFS_VS_DEBUG__
 #define __EXYNOS_UFS_VS_DEBUG__
