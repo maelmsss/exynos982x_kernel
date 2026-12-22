@@ -3582,11 +3582,18 @@ static int zram_recompress_cold(struct zram *zram, u32 index, struct page *page,
 	memcpy(dst, snap, comp_len_new);
 	zs_unmap_object(zram->mem_pool, handle_new);
 
+	/*
+	 * Writeback already copied the old bytes and records the compressor
+	 * at completion. Switching the slot now would decompress those bytes
+	 * with the new algorithm.
+	 */
 	zram_slot_lock(zram, index);
 	if (!zram_allocated(zram, index) ||
 	    zram_get_handle(zram, index) != handle_old ||
 	    zram_get_obj_size(zram, index) != comp_len_old ||
-	    !zram_test_flag(zram, index, ZRAM_COLD)) {
+	    !zram_test_flag(zram, index, ZRAM_COLD) ||
+	    zram_test_flag(zram, index, ZRAM_UNDER_WB) ||
+	    zram_test_flag(zram, index, ZRAM_UNDER_PPR)) {
 		zram_slot_unlock(zram, index);
 		zs_free(zram->mem_pool, handle_new);
 		return 0;

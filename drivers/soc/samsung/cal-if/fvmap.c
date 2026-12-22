@@ -8,6 +8,7 @@
 #include <linux/workqueue.h>
 #include <linux/thermal.h>
 #include <linux/kernel_stat.h>
+#include <linux/tick.h>
 #include <linux/math64.h>
 #include <linux/power_supply.h>
 #include <soc/samsung/cal-if.h>
@@ -464,7 +465,8 @@ void exynos9820_uv_finish_gpu(unsigned int khz)
 /* Same percent on little, mid, big and G3D. -3 only while busy and cool:
  * load >= 65 (held down to 35), the hottest of BIG, MID and G3D below 65C,
  * and the power_supply battery below 37C. Otherwise 0.
- * A missing sensor forces 0. Load is the /proc/stat busy percent.
+ * A missing sensor forces 0. Load matches /proc/stat: idle and iowait of a
+ * NO_HZ core include the time not flushed into kcpustat yet.
  */
 static int smart_uv;
 static bool smart_uv_sensors_warned;
@@ -484,6 +486,32 @@ static int smart_uv_zone_mc(const char *name, int *temp)
 	return thermal_zone_get_temp(tz, temp);
 }
 
+static u64 smart_uv_idle_ns(int cpu)
+{
+	u64 us;
+
+	if (cpu_online(cpu))
+		us = get_cpu_idle_time_us(cpu, NULL);
+	else
+		us = -1ULL;
+	if (us == -1ULL)
+		return kcpustat_cpu(cpu).cpustat[CPUTIME_IDLE];
+	return us * NSEC_PER_USEC;
+}
+
+static u64 smart_uv_iowait_ns(int cpu)
+{
+	u64 us;
+
+	if (cpu_online(cpu))
+		us = get_cpu_iowait_time_us(cpu, NULL);
+	else
+		us = -1ULL;
+	if (us == -1ULL)
+		return kcpustat_cpu(cpu).cpustat[CPUTIME_IOWAIT];
+	return us * NSEC_PER_USEC;
+}
+
 static int smart_uv_load_percent(void)
 {
 	u64 user = 0, nice = 0, system = 0, idle = 0, iowait = 0;
@@ -496,8 +524,8 @@ static int smart_uv_load_percent(void)
 		user += kcs->cpustat[CPUTIME_USER];
 		nice += kcs->cpustat[CPUTIME_NICE];
 		system += kcs->cpustat[CPUTIME_SYSTEM];
-		idle += kcs->cpustat[CPUTIME_IDLE];
-		iowait += kcs->cpustat[CPUTIME_IOWAIT];
+		idle += smart_uv_idle_ns(cpu);
+		iowait += smart_uv_iowait_ns(cpu);
 		irq += kcs->cpustat[CPUTIME_IRQ];
 		softirq += kcs->cpustat[CPUTIME_SOFTIRQ];
 		steal += kcs->cpustat[CPUTIME_STEAL];
