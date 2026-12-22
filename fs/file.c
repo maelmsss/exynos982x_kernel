@@ -695,6 +695,10 @@ static inline void __range_cloexec(struct files_struct *cur_fds,
 static inline void __range_close(struct files_struct *cur_fds, unsigned int fd,
 				 unsigned int max_fd)
 {
+	rcu_read_lock();
+	max_fd = min(max_fd, last_fd(files_fdtable(cur_fds)));
+	rcu_read_unlock();
+
 	while (fd <= max_fd) {
 		struct file *file;
 
