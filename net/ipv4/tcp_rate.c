@@ -63,9 +63,10 @@ void tcp_rate_skb_sent(struct sock *sk, struct sk_buff *skb)
 		struct tcp_skb_cb *scb = TCP_SKB_CB(skb);
 		u32 pkts = tcp_packets_in_flight(tp);
 
-		/* First transmit has not been added to packets_out yet. */
-		if (after(scb->end_seq, tp->snd_nxt))
-			pkts += tcp_skb_pcount(skb);
+		/* Not counted yet: new data is added to packets_out after
+		 * transmit, a retransmit to retrans_out after this sample.
+		 */
+		pkts += tcp_skb_pcount(skb);
 		if (pkts > 0xffff)
 			pkts = 0xffff;
 

@@ -579,12 +579,14 @@ static u32 __maybe_unused bbr_tso_segs(struct sock *sk, unsigned int mss_now)
 	return bbr_tso_segs_generic(sk, mss_now, sk->sk_gso_max_size);
 }
 
-/* Like bbr_tso_segs(), using mss_cache, ignoring driver's sk_gso_max_size. */
+/* 4.14 calls this as the transmit cap, so honour the device limit. */
 static u32 bbr_tso_segs_goal(struct sock *sk)
 {
 	struct tcp_sock *tp = tcp_sk(sk);
+	unsigned int gso_max = min_t(unsigned int, sk->sk_gso_max_size,
+				     GSO_LEGACY_MAX_SIZE);
 
-	return  bbr_tso_segs_generic(sk, tp->mss_cache, GSO_LEGACY_MAX_SIZE);
+	return bbr_tso_segs_generic(sk, tp->mss_cache, gso_max);
 }
 
 /* Save "last known good" cwnd so we can restore it after losses or PROBE_RTT */
@@ -1202,7 +1204,9 @@ static void bbr_raise_inflight_hi_slope(struct sock *sk)
 	u32 growth_this_round, cnt;
 
 	/* Calculate "slope": packets S/Acked per inflight_hi increment. */
-	growth_this_round = 1 << bbr->bw_probe_up_rounds;
+	if (bbr->bw_probe_up_rounds > 30)
+		bbr->bw_probe_up_rounds = 30;
+	growth_this_round = 1U << bbr->bw_probe_up_rounds;
 	bbr->bw_probe_up_rounds = min(bbr->bw_probe_up_rounds + 1, 30);
 	cnt = tcp_snd_cwnd(tp) / growth_this_round;
 	cnt = max(cnt, 1U);
@@ -1787,8 +1791,12 @@ static bool bbr_check_time_to_probe_bw(struct sock *sk,
 		 * computes growth_this_round as 2^n it will be roughly the
 		 * desired volume of data (inflight_hi*ecn_reprobe_gain).
 		 */
-		n = ilog2((((u64)bbr->inflight_hi *
-			    bbr_param(sk, ecn_reprobe_gain)) >> BBR_SCALE));
+		u64 vol = ((u64)bbr->inflight_hi *
+			   bbr_param(sk, ecn_reprobe_gain)) >> BBR_SCALE;
+
+		n = vol < 2 ? 0 : ilog2(vol);
+		if (n > 30)
+			n = 30;
 		bbr_start_bw_probe_refill(sk, n);
 		return true;
 	}
