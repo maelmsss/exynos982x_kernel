@@ -46,8 +46,9 @@
 #define UFS_PERF_COUNT_HIGH		16
 #define UFS_PERF_FREQ_DWELL_MS		3
 #define UFS_PERF_FREQ_RELEASE_MS	12
-/* Armed from the last command, not the first. One period reaches
- * PRE_RARE, the next satisfies HAT_RELEASE_MS and drops the MIF floor.
+/* Timer period while a boost is armed. One tick can enter PRE_RARE,
+ * the next satisfies HAT_RELEASE_MS. Not moved from the issue path:
+ * postponing it on every command hides the idle gaps.
  */
 #define UFS_PERF_POLL_MS		UFS_PERF_HAT_RELEASE_MS
 
@@ -293,9 +294,11 @@ void exynos_ufs_perf_issue(struct exynos_ufs *ufs, struct ufs_hba *hba,
 	qd = hweight_long(hba->outstanding_reqs) + 1;
 	spin_lock_irqsave(&perf->lock, flags);
 	ufs_perf_sample(perf, qd, ktime_get());
-	/* Push the idle sample out to the last command. */
-	perf->armed = true;
-	mod_timer(&perf->timer, jiffies + msecs_to_jiffies(UFS_PERF_POLL_MS));
+	if (!perf->armed) {
+		perf->armed = true;
+		mod_timer(&perf->timer,
+			  jiffies + msecs_to_jiffies(UFS_PERF_POLL_MS));
+	}
 	spin_unlock_irqrestore(&perf->lock, flags);
 }
 
