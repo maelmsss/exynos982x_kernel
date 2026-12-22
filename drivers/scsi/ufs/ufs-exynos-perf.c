@@ -2,8 +2,10 @@
 /*
  * Queue-depth UFS boost for Exynos 9820/9825.
  *
- * The policy (queue thresholds, dwell times, sequential run detection)
- * comes from the Exynos UFS perf framework. Two of its actuators do not
+ * The policy (queue thresholds and dwell times) comes from the Exynos
+ * UFS perf framework. Sequential run detection is omitted: its dwell is
+ * zero, so the run length cannot change a decision. Two of the
+ * framework's actuators do not
  * belong on this SoC and are not here:
  *
  * WriteBooster is a UFS 2.2 / 3.1 feature. S10 is UFS 2.1 and Note 10+
@@ -29,8 +31,6 @@
 #include <linux/pm_qos.h>
 #include <linux/spinlock.h>
 #include <linux/workqueue.h>
-#include <scsi/scsi.h>
-#include <scsi/scsi_cmnd.h>
 
 #include "ufshcd.h"
 #include "ufs-exynos.h"
@@ -46,8 +46,10 @@
 #define UFS_PERF_COUNT_HIGH		16
 #define UFS_PERF_FREQ_DWELL_MS		3
 #define UFS_PERF_FREQ_RELEASE_MS	12
-#define UFS_PERF_RESET_MS		100
-#define UFS_PERF_SEQ_FORCE		32
+/* Armed from the last command, not the first. One period reaches
+ * PRE_RARE, the next satisfies HAT_RELEASE_MS and drops the MIF floor.
+ */
+#define UFS_PERF_POLL_MS		UFS_PERF_HAT_RELEASE_MS
 
 enum ufs_perf_traffic {
 	UFS_TRAFFIC_NONE = 0,
@@ -81,9 +83,6 @@ struct exynos_ufs_perf {
 	spinlock_t lock;
 	bool boost;
 	bool armed;
-	u32 seq_continue;
-	u32 last_lba;
-	u32 last_blocks;
 	s64 start_count_time;
 	u32 count;
 	s64 last_hat_time;
@@ -120,8 +119,7 @@ static void ufs_perf_transit_hat(struct exynos_ufs_perf *perf,
 			moved = true;
 		} else if (perf->hat == HAT_PRE_DWELL) {
 			diff = ktime_to_ms(ktime_sub(now, perf->last_hat_time));
-			if (diff >= UFS_PERF_HAT_DWELL_MS ||
-			    perf->seq_continue > UFS_PERF_SEQ_FORCE) {
+			if (diff >= UFS_PERF_HAT_DWELL_MS) {
 				perf->hat = HAT_REACH;
 				moved = true;
 			}
@@ -211,28 +209,6 @@ static void ufs_perf_decide(struct exynos_ufs_perf *perf)
 		ufs_perf_apply(perf, false);
 }
 
-static void ufs_perf_note_seq(struct exynos_ufs_perf *perf,
-			      struct scsi_cmnd *cmd)
-{
-	u8 opcode = cmd->cmnd[0];
-	u32 lba, blocks;
-
-	if (opcode != READ_10 && opcode != WRITE_10) {
-		perf->seq_continue = 0;
-		return;
-	}
-
-	lba = (cmd->cmnd[2] << 24) | (cmd->cmnd[3] << 16) |
-	      (cmd->cmnd[4] << 8) | cmd->cmnd[5];
-	blocks = scsi_bufflen(cmd) >> 9;
-	if (blocks && lba == perf->last_lba + perf->last_blocks)
-		perf->seq_continue++;
-	else
-		perf->seq_continue = 0;
-	perf->last_lba = lba;
-	perf->last_blocks = blocks;
-}
-
 /* Caller holds perf->lock. */
 static void ufs_perf_sample(struct exynos_ufs_perf *perf, u32 qd, s64 now)
 {
@@ -298,7 +274,7 @@ static void ufs_perf_timer(struct timer_list *t)
 	keep = perf->boost || perf->hat != HAT_RARE || perf->freq != FREQ_RARE;
 	if (keep)
 		mod_timer(&perf->timer,
-			  jiffies + msecs_to_jiffies(UFS_PERF_RESET_MS));
+			  jiffies + msecs_to_jiffies(UFS_PERF_POLL_MS));
 	else
 		perf->armed = false;
 	spin_unlock_irqrestore(&perf->lock, flags);
@@ -316,13 +292,10 @@ void exynos_ufs_perf_issue(struct exynos_ufs *ufs, struct ufs_hba *hba,
 
 	qd = hweight_long(hba->outstanding_reqs) + 1;
 	spin_lock_irqsave(&perf->lock, flags);
-	ufs_perf_note_seq(perf, cmd);
 	ufs_perf_sample(perf, qd, ktime_get());
-	if (!perf->armed) {
-		perf->armed = true;
-		mod_timer(&perf->timer,
-			  jiffies + msecs_to_jiffies(UFS_PERF_RESET_MS));
-	}
+	/* Push the idle sample out to the last command. */
+	perf->armed = true;
+	mod_timer(&perf->timer, jiffies + msecs_to_jiffies(UFS_PERF_POLL_MS));
 	spin_unlock_irqrestore(&perf->lock, flags);
 }
 
@@ -337,7 +310,6 @@ void exynos_ufs_perf_reset(struct exynos_ufs *ufs)
 	spin_lock_irqsave(&perf->lock, flags);
 	perf->hat = HAT_DROP;
 	perf->freq = FREQ_DROP;
-	perf->seq_continue = 0;
 	perf->count = 0;
 	perf->start_count_time = -1;
 	ufs_perf_decide(perf);
